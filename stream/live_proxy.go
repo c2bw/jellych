@@ -4,15 +4,21 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"log/slog"
+	"net"
 	"net/http"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 )
 
 const liveProxyURLCacheTTL = 2 * time.Minute
 const maxLiveProxyURLCacheEntries = 256
-const liveProxyResolutionTimeout = 30 * time.Second
+const liveProxyRequestTimeout = 30 * time.Second
+const liveProxyResolutionTimeout = 8 * time.Second
+const liveProxyFetchTimeout = 5 * time.Second
 
 // ErrLiveStreamOffline indicates the requested channel is offline or not playable.
 var ErrLiveStreamOffline = errors.New("live stream offline or unavailable")
@@ -28,7 +34,7 @@ var resolveLiveProxyUpstream = func(ctx context.Context, channel string) (string
 	return upstreamURL, nil
 }
 
-var liveProxyHTTPClient = &http.Client{Timeout: liveProxyResolutionTimeout}
+var liveProxyHTTPClient = &http.Client{Timeout: liveProxyRequestTimeout}
 
 var fetchLiveProxyPlaylist = func(ctx context.Context, playlistURL string) ([]byte, error) {
 	return FetchAndNormalizeHLSPlaylistWithClient(ctx, liveProxyHTTPClient, playlistURL)
@@ -71,44 +77,62 @@ func ResolveLiveProxyPlaylist(ctx context.Context, channel string) ([]byte, erro
 		return nil, err
 	}
 
-	if cachedURL, ok := getCachedLiveProxyURL(key); ok {
-		data, err := fetchLiveProxyPlaylist(ctx, cachedURL)
-		if err == nil {
-			return data, nil
+	// Leave room in the handler's 30s budget to replace a stalled CDN session.
+	for attempt := 1; ; attempt++ {
+		if err := ctx.Err(); err != nil {
+			return nil, err
 		}
+		start := time.Now()
+		upstreamURL, err := resolveCachedLiveProxyURL(ctx, key)
+		resolveTime := time.Since(start)
+		var data []byte
+		if err == nil {
+			fetchCtx, cancel := context.WithTimeout(ctx, liveProxyFetchTimeout)
+			data, err = fetchLiveProxyPlaylist(fetchCtx, upstreamURL)
+			cancel()
+			if err != nil && ctx.Err() == nil {
+				evictCachedLiveProxyURL(key, upstreamURL)
+			}
+		}
+
+		elapsed := time.Since(start)
+		level := slog.LevelDebug
+		if resolveTime >= 50*time.Millisecond || elapsed >= 2*time.Second || attempt > 1 || err != nil {
+			level = slog.LevelInfo
+		}
+		var failure slog.Attr
+		var status playlistStatusError
+		switch {
+		case errors.As(err, &status):
+			failure = slog.Int("upstream_status", int(status))
+		case errors.Is(err, ErrLiveStreamOffline):
+			failure = slog.String("failure", "offline")
+		case errors.Is(err, context.DeadlineExceeded):
+			failure = slog.String("failure", "timeout")
+		case err != nil:
+			failure = slog.String("error_type", fmt.Sprintf("%T", err))
+		}
+		slog.Log(ctx, level, "live proxy playlist", "channel", key, "attempt", attempt,
+			"resolve", resolveTime, "fetch", elapsed-resolveTime, "ok", err == nil, failure)
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		evictCachedLiveProxyURL(key, cachedURL)
+		if err == nil || attempt == 2 || !retryLiveProxyError(err) {
+			return data, err
+		}
 	}
-
-	upstreamURL, err := resolveCachedLiveProxyURL(ctx, key)
-	if err != nil {
-		return nil, err
-	}
-	data, err := fetchLiveProxyPlaylist(ctx, upstreamURL)
-	if err != nil {
-		evictCachedLiveProxyURL(key, upstreamURL)
-		return nil, err
-	}
-	return data, nil
 }
 
-func getCachedLiveProxyURL(channel string) (string, bool) {
-	now := time.Now()
-	liveProxyURLCache.Lock()
-	defer liveProxyURLCache.Unlock()
-	entry, ok := liveProxyURLCache.entries[channel]
-	if !ok {
-		return "", false
+func retryLiveProxyError(err error) bool {
+	var status playlistStatusError
+	if errors.As(err, &status) {
+		// A new signed URL can also recover an expired or missing CDN session.
+		return status == 403 || status == 404 || status == 408 || status == 410 || status >= 500
 	}
-	if !now.Before(entry.expiresAt) {
-		delete(liveProxyURLCache.entries, channel)
-		return "", false
-	}
-	entry.expiresAt = now.Add(liveProxyURLCacheTTL)
-	liveProxyURLCache.entries[channel] = entry
-	return entry.url, true
+	var networkErr net.Error
+	return errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) ||
+		errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.EPIPE) ||
+		errors.As(err, &networkErr) && networkErr.Timeout()
 }
 
 func evictCachedLiveProxyURL(channel, url string) {

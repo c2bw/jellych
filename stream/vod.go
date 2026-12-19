@@ -158,6 +158,12 @@ func FetchAndNormalizeHLSPlaylist(ctx context.Context, playlistURL string) ([]by
 	return FetchAndNormalizeHLSPlaylistWithClient(ctx, vodPlaylistHTTPClient, playlistURL)
 }
 
+type playlistStatusError int
+
+func (e playlistStatusError) Error() string {
+	return fmt.Sprintf("upstream playlist returned status %d", int(e))
+}
+
 // FetchAndNormalizeHLSPlaylistWithClient fetches and normalizes an HLS
 // playlist using an explicit HTTP client.
 func FetchAndNormalizeHLSPlaylistWithClient(ctx context.Context, client *http.Client, playlistURL string) ([]byte, error) {
@@ -178,7 +184,7 @@ func FetchAndNormalizeHLSPlaylistWithClient(ctx context.Context, client *http.Cl
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("upstream playlist returned status %d", resp.StatusCode)
+		return nil, playlistStatusError(resp.StatusCode)
 	}
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxVODPlaylistBytes+1))

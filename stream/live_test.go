@@ -675,7 +675,7 @@ func TestResolveLiveProxyPlaylistReResolvesWhenCachedUpstreamFails(t *testing.T)
 	var failFirstCachedFetch atomic.Bool
 	fetchLiveProxyPlaylist = func(_ context.Context, playlistURL string) ([]byte, error) {
 		if playlistURL == "https://weaver.example.test/session-1.m3u8" && failFirstCachedFetch.Load() {
-			return nil, errors.New("upstream playlist returned status 403")
+			return nil, playlistStatusError(http.StatusForbidden)
 		}
 		return []byte("#EXTM3U\n" + playlistURL + "\n"), nil
 	}
@@ -727,5 +727,80 @@ func TestResolveLiveStreamURLNormalizesChannelAndReturnsUpstreamURL(t *testing.T
 
 	if _, err := ResolveLiveStreamURL(context.Background(), "bad channel!"); err == nil {
 		t.Fatal("expected invalid channel name to fail")
+	}
+}
+
+func TestLiveProxyColdStartRecovery(t *testing.T) {
+	original := resolveLiveProxyUpstream
+	t.Cleanup(func() { resolveLiveProxyUpstream = original })
+	for _, tc := range []struct {
+		name          string
+		first, second int
+		wantAttempts  int
+	}{
+		{"gateway", 502, 200, 2},
+		{"expired", 403, 200, 2},
+		{"persistent", 503, 503, 2},
+		{"limited", 429, 200, 1},
+		{"invalid", 400, 200, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			channel := "testcold" + tc.name
+			var resolves, fetches atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				n := fetches.Add(1)
+				if r.URL.Path != fmt.Sprintf("/%d", n) {
+					t.Errorf("unexpected session %s", r.URL.Path)
+				}
+				if n == 1 {
+					w.WriteHeader(tc.first)
+					return
+				}
+				w.WriteHeader(tc.second)
+				fmt.Fprint(w, "#EXTM3U\nsegment.ts\n")
+			}))
+			defer server.Close()
+			resolveLiveProxyUpstream = func(context.Context, string) (string, error) {
+				return fmt.Sprintf("%s/%d", server.URL, resolves.Add(1)), nil
+			}
+			defer func() { evictCachedLiveProxyURL(channel, fmt.Sprintf("%s/2", server.URL)) }()
+			data, err := ResolveLiveProxyPlaylist(t.Context(), channel)
+			if int(resolves.Load()) != tc.wantAttempts || int(fetches.Load()) != tc.wantAttempts {
+				t.Fatalf("resolves=%d fetches=%d err=%v", resolves.Load(), fetches.Load(), err)
+			}
+			if tc.wantAttempts == 2 && tc.second == 200 {
+				if err != nil || !strings.Contains(string(data), server.URL+"/segment.ts") {
+					t.Fatalf("expected recovery: %s %v", data, err)
+				}
+			} else if err == nil {
+				t.Fatal("expected playlist error")
+			}
+		})
+	}
+}
+
+func TestLiveProxyResolutionRetry(t *testing.T) {
+	original := resolveLiveProxyUpstream
+	t.Cleanup(func() { resolveLiveProxyUpstream = original })
+	for _, tc := range []struct {
+		name     string
+		first    error
+		attempts int
+	}{
+		{"timeout", context.DeadlineExceeded, 2},
+		{"offline", ErrLiveStreamOffline, 1},
+		{"cancelled", context.Canceled, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var calls atomic.Int32
+			resolveLiveProxyUpstream = func(context.Context, string) (string, error) {
+				calls.Add(1)
+				return "", tc.first
+			}
+			_, err := ResolveLiveProxyPlaylist(t.Context(), "testresolve"+tc.name)
+			if !errors.Is(err, tc.first) || int(calls.Load()) != tc.attempts {
+				t.Fatalf("calls=%d err=%v", calls.Load(), err)
+			}
+		})
 	}
 }

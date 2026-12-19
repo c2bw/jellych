@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -81,9 +82,11 @@ func (a *API) handleGetLiveProxyPlaylist(w http.ResponseWriter, r *http.Request)
 	playlist, err := a.streams.ResolveLiveProxyPlaylist(ctx, channel)
 	if err != nil {
 		if !errors.Is(err, stream.ErrLiveStreamOffline) {
-			slog.Warn("failed to resolve live proxy playlist", "channel", channel, "error", err)
+			slog.Warn("failed to resolve live proxy playlist", "channel", channel, "error_type", fmt.Sprintf("%T", err))
+			http.Error(w, "failed to resolve live stream playlist", http.StatusBadGateway)
+		} else {
+			http.Error(w, "stream is offline or unavailable", http.StatusNotFound)
 		}
-		writeMappedError(w, err, liveProxyPlaylistErrors, http.StatusBadGateway, "failed to resolve live stream playlist: %v")
 		return
 	}
 	playlist, err = a.rewriteLiveProxyPlaylist(channel, playlist)
@@ -126,15 +129,26 @@ func (a *API) handleGetLiveProxyMedia(w http.ResponseWriter, r *http.Request) {
 			upstream.Header.Set(header, value)
 		}
 	}
+	started := time.Now()
 	resp, err := a.vodMediaHTTPClient.Do(upstream)
 	if err != nil {
 		if !errors.Is(err, context.Canceled) {
-			slog.Warn("failed to proxy live stream media", "channel", channel, "error", err)
+			slog.Warn("failed to proxy live stream media", "channel", channel, "elapsed", time.Since(started), "error_type", fmt.Sprintf("%T", err))
 		}
 		http.Error(w, "failed to fetch live stream media", http.StatusBadGateway)
 		return
 	}
 	defer resp.Body.Close()
+	headersTime := time.Since(started)
+	defer func() {
+		elapsed := time.Since(started)
+		level := slog.LevelDebug
+		if elapsed >= 2*time.Second || resp.StatusCode >= 400 {
+			level = slog.LevelInfo
+		}
+		slog.Log(ctx, level, "live proxy media", "channel", channel, "method", r.Method,
+			"upstream_status", resp.StatusCode, "headers", headersTime, "total", elapsed)
+	}()
 
 	if isVODPlaylistResponse(targetURL, resp.Header.Get("Content-Type")) && resp.StatusCode >= 200 && resp.StatusCode < 300 && r.Method == http.MethodGet {
 		playlistURL := targetURL
