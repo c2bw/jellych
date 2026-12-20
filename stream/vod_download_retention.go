@@ -182,6 +182,9 @@ func (d *VODDownloader) recoverInterruptedConversion(dir, id string) error {
 	backupPath := vodConversionBackupPath(dir, id)
 	outputPath := vodDownloadPath(dir, id)
 	if info, err := os.Stat(outputPath); err == nil && info.Mode().IsRegular() && info.Size() > 0 {
+		if err := syncVODConversionDirectory(outputPath); err != nil {
+			return fmt.Errorf("failed to sync installed vod before removing conversion backup: %w", err)
+		}
 		if err := os.Remove(backupPath); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}

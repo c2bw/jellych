@@ -317,6 +317,8 @@ func (d *VODDownloader) completedFileMetadata(id, outputPath string, size int64,
 	return metadata
 }
 
+var syncVODConversionDirectory = syncVODDirectory
+
 func finalizeVODConversion(tempPath, outputPath, backupPath string) error {
 	if err := syncCompletedPartial(tempPath); err != nil {
 		return err
@@ -329,8 +331,16 @@ func finalizeVODConversion(tempPath, outputPath, backupPath string) error {
 	} else if !info.Mode().IsRegular() || info.Size() == 0 {
 		return ErrVODDownloadNotFound
 	}
-	if err := os.Remove(backupPath); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("failed to remove stale conversion backup: %w", err)
+	if _, err := os.Lstat(backupPath); err == nil {
+		// A prior conversion may have installed the output without syncing it.
+		if err := syncVODConversionDirectory(outputPath); err != nil {
+			return fmt.Errorf("failed to sync existing vod before replacing conversion backup: %w", err)
+		}
+		if err := os.Remove(backupPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("failed to remove stale conversion backup: %w", err)
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("failed to inspect conversion backup: %w", err)
 	}
 	if err := os.Rename(outputPath, backupPath); err != nil {
 		return fmt.Errorf("failed to back up original vod: %w", err)
@@ -339,8 +349,9 @@ func finalizeVODConversion(tempPath, outputPath, backupPath string) error {
 		rollbackErr := os.Rename(backupPath, outputPath)
 		return errors.Join(fmt.Errorf("failed to install converted vod: %w", err), rollbackErr)
 	}
-	if err := syncVODDirectory(outputPath); err != nil {
-		slog.Warn("failed to sync vod directory after conversion", "output", outputPath, "error", err)
+	if err := syncVODConversionDirectory(outputPath); err != nil {
+		slog.Warn("kept original vod conversion backup after directory sync failed", "output", outputPath, "backup", backupPath, "error", err)
+		return nil
 	}
 	if err := os.Remove(backupPath); err != nil && !errors.Is(err, os.ErrNotExist) {
 		slog.Warn("failed to remove original vod conversion backup", "backup", backupPath, "error", err)

@@ -1200,3 +1200,65 @@ func TestConvertedVODRefreshesFullMetadata(t *testing.T) {
 		t.Fatalf("metadata probes = %d; want 1", calls)
 	}
 }
+
+func TestVODConversionKeepsOriginalBackupUntilDirectorySyncSucceeds(t *testing.T) {
+	dir := t.TempDir()
+	partialDir := vodPartialDir(dir)
+	if err := os.MkdirAll(partialDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	outputPath := vodDownloadPath(dir, "123")
+	backupPath := vodConversionBackupPath(dir, "123")
+	tempPath := filepath.Join(partialDir, "123-converted.part")
+	for path, content := range map[string]string{outputPath: "original", tempPath: "converted"} {
+		if err := os.WriteFile(path, []byte(content), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	originalSync := syncVODConversionDirectory
+	t.Cleanup(func() { syncVODConversionDirectory = originalSync })
+	syncErr := errors.New("injected directory sync failure")
+	syncVODConversionDirectory = func(path string) error {
+		if path != outputPath {
+			t.Errorf("sync path = %q, want %q", path, outputPath)
+		}
+		return syncErr
+	}
+
+	assertContents := func(path, want string) {
+		t.Helper()
+		got, err := os.ReadFile(path)
+		if err != nil || string(got) != want {
+			t.Fatalf("read %q = %q, %v; want %q", path, got, err, want)
+		}
+	}
+	if err := finalizeVODConversion(tempPath, outputPath, backupPath); err != nil {
+		t.Fatal(err)
+	}
+	assertContents(outputPath, "converted")
+	assertContents(backupPath, "original")
+
+	downloader := &VODDownloader{dir: dir, retention: defaultVODDownloadRetention}
+	if err := downloader.RecoverInterruptedDownloads(); !errors.Is(err, syncErr) {
+		t.Fatalf("recovery error = %v, want %v", err, syncErr)
+	}
+	assertContents(backupPath, "original")
+
+	retryPath := filepath.Join(partialDir, "123-retry.part")
+	if err := os.WriteFile(retryPath, []byte("retry"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := finalizeVODConversion(retryPath, outputPath, backupPath); !errors.Is(err, syncErr) {
+		t.Fatalf("conversion retry error = %v, want %v", err, syncErr)
+	}
+	assertContents(outputPath, "converted")
+	assertContents(backupPath, "original")
+
+	syncVODConversionDirectory = originalSync
+	if err := downloader.RecoverInterruptedDownloads(); err != nil {
+		t.Fatal(err)
+	}
+	assertContents(outputPath, "converted")
+	assertVODDownloadTestFileExists(t, backupPath, false)
+}
