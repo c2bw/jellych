@@ -20,8 +20,7 @@ func (d *VODDownloader) RecoverInterruptedDownloads() error {
 	if dir == "" {
 		return nil
 	}
-	_, err := d.cleanupInterruptedPartials(dir)
-	return err
+	return d.cleanupInterruptedPartials(dir)
 }
 
 // StartCleanup removes expired downloads immediately and once per hour.
@@ -73,15 +72,15 @@ func (d *VODDownloader) cleanupExpired(now time.Time) (int, error) {
 		return 0, fmt.Errorf("vod downloads path is not a directory: %s", dir)
 	}
 
-	partialDeleted, partialErr := d.cleanupInterruptedPartials(dir)
+	partialErr := d.cleanupInterruptedPartials(dir)
 
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return partialDeleted, errors.Join(partialErr, fmt.Errorf("failed to read vod downloads folder: %w", err))
+		return 0, errors.Join(partialErr, fmt.Errorf("failed to read vod downloads folder: %w", err))
 	}
 
 	cutoff := now.Add(-retention)
-	deleted := partialDeleted
+	deleted := 0
 	var cleanupErrs []error
 	if partialErr != nil {
 		cleanupErrs = append(cleanupErrs, partialErr)
@@ -126,17 +125,16 @@ func (d *VODDownloader) cleanupExpired(now time.Time) (int, error) {
 	return deleted, errors.Join(cleanupErrs...)
 }
 
-func (d *VODDownloader) cleanupInterruptedPartials(dir string) (int, error) {
+func (d *VODDownloader) cleanupInterruptedPartials(dir string) error {
 	partialDir := vodPartialDir(dir)
 	entries, err := os.ReadDir(partialDir)
 	if errors.Is(err, os.ErrNotExist) {
-		return 0, nil
+		return nil
 	}
 	if err != nil {
-		return 0, fmt.Errorf("failed to read interrupted vod downloads: %w", err)
+		return fmt.Errorf("failed to read interrupted vod downloads: %w", err)
 	}
 
-	deleted := 0
 	var cleanupErrs []error
 	for _, entry := range entries {
 		if entry.IsDir() || filepath.Ext(entry.Name()) != ".original" {
@@ -146,13 +144,8 @@ func (d *VODDownloader) cleanupInterruptedPartials(dir string) (int, error) {
 		if !vodDownloadIDRE.MatchString(id) {
 			continue
 		}
-		changed, err := d.recoverInterruptedConversion(dir, id)
-		if err != nil {
+		if err := d.recoverInterruptedConversion(dir, id); err != nil {
 			cleanupErrs = append(cleanupErrs, fmt.Errorf("failed to recover interrupted conversion %q: %w", entry.Name(), err))
-			continue
-		}
-		if changed {
-			deleted++
 		}
 	}
 	for _, entry := range entries {
@@ -166,46 +159,45 @@ func (d *VODDownloader) cleanupInterruptedPartials(dir string) (int, error) {
 			continue
 		}
 		if removed {
-			deleted++
 			slog.Info("interrupted vod download deleted", "output", path)
 		}
 	}
-	return deleted, errors.Join(cleanupErrs...)
+	return errors.Join(cleanupErrs...)
 }
 
-func (d *VODDownloader) recoverInterruptedConversion(dir, id string) (bool, error) {
+func (d *VODDownloader) recoverInterruptedConversion(dir, id string) error {
 	d.Lock()
 	defer d.Unlock()
 	if d.dir != dir {
-		return false, nil
+		return nil
 	}
 	if _, removing := d.removing[id]; removing {
-		return false, nil
+		return nil
 	}
 	if d.active != nil {
 		if _, ok := d.active[id]; ok {
-			return false, nil
+			return nil
 		}
 	}
 	backupPath := vodConversionBackupPath(dir, id)
 	outputPath := vodDownloadPath(dir, id)
 	if info, err := os.Stat(outputPath); err == nil && info.Mode().IsRegular() && info.Size() > 0 {
 		if err := os.Remove(backupPath); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return false, err
+			return err
 		}
 		slog.Info("removed completed vod conversion backup", "id", id, "backup", backupPath)
-		return true, nil
+		return nil
 	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return false, err
+		return err
 	}
 	if err := os.Rename(backupPath, outputPath); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return false, nil
+			return nil
 		}
-		return false, err
+		return err
 	}
 	slog.Warn("restored original vod after interrupted conversion", "id", id, "output", outputPath)
-	return true, nil
+	return nil
 }
 
 func (d *VODDownloader) removeInterruptedPartial(dir, path string) (bool, error) {

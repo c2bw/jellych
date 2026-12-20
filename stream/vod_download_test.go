@@ -380,8 +380,8 @@ func TestInterruptedPartialIsNotReportedAsDownloadedAndIsCleaned(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to reconcile interrupted download: %v", err)
 	}
-	if deleted != 1 {
-		t.Fatalf("expected one interrupted partial to be deleted, got %d", deleted)
+	if deleted != 0 {
+		t.Fatalf("expected no expired VOD deletions, got %d", deleted)
 	}
 	assertVODDownloadTestFileExists(t, partialPath, false)
 }
@@ -945,7 +945,7 @@ func TestFinalizeVODConversionReplacesOriginalAndRemovesBackup(t *testing.T) {
 	}
 }
 
-func TestRecoverInterruptedConversionRestoresOriginal(t *testing.T) {
+func TestCleanupRestoresInterruptedConversionWithoutCountingDeletion(t *testing.T) {
 	dir := t.TempDir()
 	partialDir := vodPartialDir(dir)
 	if err := os.MkdirAll(partialDir, 0755); err != nil {
@@ -956,12 +956,12 @@ func TestRecoverInterruptedConversionRestoresOriginal(t *testing.T) {
 	if err := os.WriteFile(backupPath, []byte("original"), 0644); err != nil {
 		t.Fatal(err)
 	}
-	changed, err := downloader.recoverInterruptedConversion(dir, "123")
+	deleted, err := downloader.cleanupExpired(time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !changed {
-		t.Fatal("expected interrupted conversion recovery")
+	if deleted != 0 {
+		t.Fatalf("expected no expired VOD deletions, got %d", deleted)
 	}
 	got, err := os.ReadFile(vodDownloadPath(dir, "123"))
 	if err != nil {
