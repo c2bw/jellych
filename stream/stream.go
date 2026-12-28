@@ -573,6 +573,8 @@ func (r *StreamRegistry) isCurrentLiveWriterLocked(channel, generation string) b
 
 func buildFFmpegHLSArgsWithToken(inputURL, playlistURL, generation, token string) []string {
 	args := []string{
+		// Progress output has no newlines and is only useful on a terminal.
+		"-nostats",
 		"-rw_timeout", "10000000",
 		"-fflags", "+discardcorrupt",
 		"-probesize", "500000",
@@ -612,12 +614,18 @@ func waitForManagerDone(done <-chan struct{}, timeout time.Duration) bool {
 	}
 }
 
+// logCommandOutput reads r until it ends. The process blocks once its output
+// pipe is full, so overlong lines are logged in parts instead of ending the read.
 func logCommandOutput(command, channel string, r io.Reader) {
-	scanner := bufio.NewScanner(r)
-	for scanner.Scan() {
-		slog.Debug(command, "channel", channel, "line", scanner.Text())
-	}
-	if err := scanner.Err(); err != nil {
-		slog.Debug(command+" log stream ended with error", "channel", channel, "error", err)
+	reader := bufio.NewReader(r)
+	for {
+		line, _, err := reader.ReadLine()
+		if err != nil {
+			if !errors.Is(err, io.EOF) {
+				slog.Debug(command+" log stream ended with error", "channel", channel, "error", err)
+			}
+			return
+		}
+		slog.Debug(command, "channel", channel, "line", string(line))
 	}
 }
