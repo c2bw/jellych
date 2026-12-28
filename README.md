@@ -81,6 +81,21 @@ volumes:
 - *OPTIONAL: create a library for the VODs folder*
 - Install Jellyfin plugin: https://github.com/c2bw/jellyfin-plugin-jellych
 
+### Tuner URL options
+
+Add these options to the M3U tuner URL to choose how Jellyfin receives live
+channels, e.g. `http://localhost:8080/api/twitch.m3u?playback=ts&backlog=10`.
+
+| Option | Description |
+| --- | --- |
+| `playback=remux` | Default. Jellych repackages the stream with a local FFmpeg process, shared by all viewers of a channel. |
+| `playback=proxy` | Passes Twitch's HLS playlist through without FFmpeg. Requires an up-to-date Jellyfin plugin. |
+| `playback=ts` | Fastest start (experimental). Sends one continuous stream without FFmpeg, with a separate Twitch download per viewer. |
+| `backlog=<seconds>` | Only with `playback=ts`. Seconds of recent video sent at the start, from 2 to 30 (default 14). Lower is closer to live, but leaves less buffer and can slow the start in some apps. |
+
+After changing the URL, run **Refresh Guide** in Jellyfin. The first play of each
+channel is slower, because Jellyfin has to analyze the stream again.
+
 ### Jellyfin VODs library setup
 
 The VODs library is optional, but it allows to watch Twitch VODs in Jellyfin. To set it up, create a new library in Jellyfin and point it to the folder where VODs are saved (the `-vods` folder). After that, configure the library:
@@ -102,26 +117,3 @@ For example, a deployment using `SERVER_URL=https://example.com` must register `
 ### Log in to Twitch
 
 Once the redirect URL is registered, you can log in to Twitch in the Web-UI by clicking **Log in** in the chat panel. The server will request the `chat:read` and `chat:edit` scopes to allow sending messages as your Twitch account.
-
-### Faster live playback (experimental)
-
-The default tuner URL, `/api/twitch.m3u`, uses Jellych's local FFmpeg remux.
-To try playback without that extra remux, update both Jellych and the Jellyfin
-plugin, then change the M3U tuner URL to:
-
-```text
-http://your-jellych-server:8080/api/twitch.m3u?playback=proxy
-```
-
-For the fastest start, use `?playback=ts` instead. Jellych then sends each
-channel as one continuous MPEG-TS stream that begins with about 14 seconds of
-recent video, so Jellyfin does not have to wait for its buffer to fill in real
-time. It needs no FFmpeg process and writes nothing to disk in Jellych. Each
-viewer uses a separate Twitch download, and playback runs a few seconds further
-behind live. No plugin update is needed for this mode.
-
-To play closer to live, add a smaller backlog in seconds, from 2 to 30, such as
-`?playback=ts&backlog=10`. Lower values leave less buffer for network hiccups, and
-clients that wait for several segments may start more slowly.
-
-After changing the tuner URL, run **Refresh Guide** in Jellyfin.
