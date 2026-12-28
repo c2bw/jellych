@@ -9,6 +9,7 @@ services:
     environment:
       - LOG_LEVEL=${LOG_LEVEL:-INFO}
       - VOD_RETENTION_DAYS=${VOD_RETENTION_DAYS:-30}
+      - JELLYCH_API_SECRET=${JELLYCH_API_SECRET:-}
       - TWITCH_CLIENT_ID=${TWITCH_CLIENT_ID:?Set TWITCH_CLIENT_ID environment variable}
       - TWITCH_CLIENT_SECRET=${TWITCH_CLIENT_SECRET:?Set TWITCH_CLIENT_SECRET environment variable}
       - SERVER_URL=${SERVER_URL:?Set SERVER_URL environment variable}
