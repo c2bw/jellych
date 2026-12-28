@@ -1,7 +1,10 @@
 package api
 
 import (
+	"log/slog"
 	"net/http"
+	"net/url"
+	"strings"
 	"time"
 )
 
@@ -109,5 +112,35 @@ func (a *API) Handler() http.Handler {
 	mux.HandleFunc("GET /api/live-proxy/{channel}/stream.mpegts", a.handleGetLiveTS)
 	mux.HandleFunc("GET /api/live-url/{channel}", a.handleGetLiveStreamURL)
 
-	return mux
+	return a.crossOriginProtection().Handler(mux)
+}
+
+// crossOriginProtection rejects state-changing requests sent by other websites
+// through a visitor's browser. Clients that are not browsers are unaffected.
+func (a *API) crossOriginProtection() *http.CrossOriginProtection {
+	protection := http.NewCrossOriginProtection()
+	// A reverse proxy may replace the Host header the origin is compared with.
+	if origin := browserOrigin(a.state.playlistBaseURL()); origin != "" {
+		if err := protection.AddTrustedOrigin(origin); err != nil {
+			slog.Warn("failed to trust the server URL origin", "origin", origin, "error", err)
+		}
+	}
+	return protection
+}
+
+// browserOrigin returns rawURL's origin as browsers send it: in lower case and
+// without a default port.
+func browserOrigin(rawURL string) string {
+	parsed, err := url.Parse(rawURL)
+	if err != nil || parsed.Host == "" {
+		return ""
+	}
+	scheme, host := strings.ToLower(parsed.Scheme), strings.ToLower(parsed.Host)
+	switch scheme {
+	case "http":
+		host = strings.TrimSuffix(host, ":80")
+	case "https":
+		host = strings.TrimSuffix(host, ":443")
+	}
+	return scheme + "://" + host
 }

@@ -2,7 +2,9 @@ package client
 
 import (
 	"context"
+	"errors"
 	"log/slog"
+	"net/http"
 	"sync"
 	"time"
 
@@ -17,6 +19,7 @@ type TwitchClient struct {
 	mu           sync.RWMutex
 	cancel       context.CancelFunc
 	done         chan struct{}
+	ready        chan struct{} // closed once the first token is available
 }
 
 func NewClient(clientID, clientSecret string) (*TwitchClient, error) {
@@ -24,27 +27,58 @@ func NewClient(clientID, clientSecret string) (*TwitchClient, error) {
 }
 
 // NewClientContext creates a Twitch client whose token refresh loop is tied to
-// the supplied application context.
+// the supplied application context. If Twitch is unavailable, the client is
+// returned without a token and keeps retrying; see WaitReady. Rejected
+// credentials are an error.
 func NewClientContext(ctx context.Context, clientID, clientSecret string) (*TwitchClient, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	tr, err := twitchapi.GetAccessTokenContext(ctx, clientID, clientSecret, "")
 	if err != nil {
-		return nil, err
+		if ctx.Err() != nil || credentialsRejected(err) {
+			return nil, err
+		}
+		slog.Warn("Twitch is unavailable; continuing without it and retrying", "error", err)
 	}
 
 	twc := &TwitchClient{
 		clientID:     clientID,
 		clientSecret: clientSecret,
-		accessToken:  tr.AccessToken,
-		expiresIn:    tr.ExpiresIn,
+		ready:        make(chan struct{}),
+	}
+	if err == nil {
+		twc.accessToken = tr.AccessToken
+		twc.expiresIn = tr.ExpiresIn
+		close(twc.ready)
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	twc.cancel = cancel
 	twc.done = make(chan struct{})
 	go twc.autoRefreshToken(ctx)
 	return twc, nil
+}
+
+// credentialsRejected reports whether retrying cannot help because Twitch
+// refused the request itself.
+func credentialsRejected(err error) bool {
+	var status *twitchapi.TokenStatusError
+	return errors.As(err, &status) && status.StatusCode >= 400 && status.StatusCode < 500 &&
+		status.StatusCode != http.StatusRequestTimeout && status.StatusCode != http.StatusTooManyRequests
+}
+
+// WaitReady blocks until the client has an access token. It returns false if
+// ctx ends first.
+func (c *TwitchClient) WaitReady(ctx context.Context) bool {
+	if c == nil || c.ready == nil {
+		return true
+	}
+	select {
+	case <-c.ready:
+		return true
+	case <-ctx.Done():
+		return false
+	}
 }
 
 func (c *TwitchClient) AccessToken() string {
@@ -97,6 +131,9 @@ func (client *TwitchClient) autoRefreshToken(ctx context.Context) {
 			continue
 		}
 		client.mu.Lock()
+		if client.accessToken == "" {
+			close(client.ready)
+		}
 		client.accessToken = tr.AccessToken
 		client.expiresIn = tr.ExpiresIn
 		expiresIn := client.expiresIn

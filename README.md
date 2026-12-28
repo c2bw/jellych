@@ -29,6 +29,7 @@ Optional environment variables:
 
 - `LOG_LEVEL` logging level (default `INFO`)
 - `VOD_RETENTION_DAYS` number of days to keep downloaded VOD files (default `30`, must be a positive integer)
+- `JELLYCH_API_SECRET` password required to change anything through the Web-UI or API, such as adding channels or downloading VODs. The Web-UI asks for it once per browser tab. API clients send it in the `X-Jellych-API-Secret` header or as a bearer token. It is also needed to start streams from the Web-UI, but not for Jellyfin playback. Unset by default, so anyone who can reach the server can make changes
 
 Optional flags:
 
@@ -58,6 +59,8 @@ services:
     environment:
       - LOG_LEVEL=INFO
       - VOD_RETENTION_DAYS=30
+      # Optional password for changes made through the Web-UI or API
+      #- JELLYCH_API_SECRET=replace_me
       # https://dev.twitch.tv/docs/api/get-started/
       - TWITCH_CLIENT_ID=your_client_id
       - TWITCH_CLIENT_SECRET=your_client_secret

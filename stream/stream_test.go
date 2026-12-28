@@ -320,3 +320,28 @@ func TestStopChannelCancelsInProgressStartup(t *testing.T) {
 func successfulTestResolver(context.Context, string) (string, string, error) {
 	return "https://example.test/live.m3u8", "source", nil
 }
+
+func TestFFmpegHLSArgsDisableProgressOutput(t *testing.T) {
+	args := buildFFmpegHLSArgsWithToken("https://example.test/upstream.m3u8", "http://127.0.0.1/_live-write/testchannel/index.m3u8", testLiveGeneration, "test-token")
+	if !slices.Contains(args, "-nostats") {
+		t.Fatalf("expected -nostats in ffmpeg arguments, got %v", args)
+	}
+}
+
+func TestCommandOutputReadersDrainOverlongLines(t *testing.T) {
+	downloader := NewVODDownloader()
+	readers := map[string]func(io.Reader){
+		"log":      func(r io.Reader) { logCommandOutput("ffmpeg", "testchannel", r) },
+		"progress": func(r io.Reader) { downloader.readProgress("123", &vodDownload{}, r) },
+	}
+	for name, read := range readers {
+		t.Run(name, func(t *testing.T) {
+			// A process blocks forever once nothing reads its output pipe.
+			output := strings.NewReader(strings.Repeat("frame=1 \r", 50_000) + "\nlast line\n")
+			read(output)
+			if output.Len() != 0 {
+				t.Fatalf("reader stopped with %d bytes unread", output.Len())
+			}
+		})
+	}
+}

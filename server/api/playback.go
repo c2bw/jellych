@@ -25,6 +25,25 @@ type PlaybackTracker struct {
 	idleTimers       map[string]time.Time
 	idleMu           sync.Mutex
 	now              func() time.Time
+	// stopping holds the channels being stopped for inactivity. Each entry is
+	// closed when the stop ends. Writes need both playMu and idleMu, so holding
+	// either is enough to read it.
+	stopping map[string]chan struct{}
+}
+
+// lockForActivity acquires mu once channel is not being stopped. Only activity
+// on that channel waits; other channels are unaffected.
+func (p *PlaybackTracker) lockForActivity(mu *sync.Mutex, channel string) {
+	mu.Lock()
+	for {
+		stopped, ok := p.stopping[channel]
+		if !ok {
+			return
+		}
+		mu.Unlock()
+		<-stopped
+		mu.Lock()
+	}
 }
 
 func newPlaybackTracker(now func() time.Time) *PlaybackTracker {
@@ -33,7 +52,7 @@ func newPlaybackTracker(now func() time.Time) *PlaybackTracker {
 
 // RecordPlaying updates the last-seen timestamp for a playback session.
 func (p *PlaybackTracker) RecordPlaying(channel, sessionID string, now time.Time) bool {
-	p.playMu.Lock()
+	p.lockForActivity(&p.playMu, channel)
 	defer p.playMu.Unlock()
 	if sessionID == "" || len(sessionID) > maxPlaybackSessionIDBytes {
 		return false
@@ -144,7 +163,7 @@ func (p *PlaybackTracker) isJellyfinSessionLocked(channel, sessionID string, now
 // and should not be auto-pruned until an explicit stop is received.
 // MarkJellyfinSession records a persistent Jellyfin playback session.
 func (p *PlaybackTracker) MarkJellyfinSession(channel, sessionID string) bool {
-	p.playMu.Lock()
+	p.lockForActivity(&p.playMu, channel)
 	defer p.playMu.Unlock()
 	if sessionID == "" || len(sessionID) > maxPlaybackSessionIDBytes {
 		return false
@@ -172,7 +191,7 @@ func (p *PlaybackTracker) TouchLiveActivity(channel string, now time.Time) {
 	if channel == "" {
 		return
 	}
-	p.idleMu.Lock()
+	p.lockForActivity(&p.idleMu, channel)
 	if p.idleTimers == nil {
 		p.idleTimers = make(map[string]time.Time)
 	}
@@ -248,23 +267,49 @@ func (a *API) reconcileIdleStreams(now time.Time) {
 	}
 }
 
-// stopIfStillIdle rechecks current activity after the sweep's snapshots. Hold
-// both activity locks through stopping so a recorded heartbeat or media read
-// cannot be overtaken by an idle stop based on older state.
+// stopIfStillIdle rechecks current activity after the sweep's snapshots. New
+// activity on the channel waits until the stop ends, so a recorded heartbeat or
+// media read cannot be overtaken by an idle stop based on older state. Stopping
+// can take several seconds, so no lock is held meanwhile.
 func (p *PlaybackTracker) stopIfStillIdle(channel string, now time.Time, stop func(string) error) error {
+	if !p.beginIdleStop(channel, now) {
+		return nil
+	}
+	defer p.endIdleStop(channel)
+	return stop(channel)
+}
+
+func (p *PlaybackTracker) endIdleStop(channel string) {
 	p.playMu.Lock()
 	defer p.playMu.Unlock()
 	p.idleMu.Lock()
 	defer p.idleMu.Unlock()
+	close(p.stopping[channel])
+	delete(p.stopping, channel)
+}
+
+// beginIdleStop marks channel as stopping if it is still idle.
+func (p *PlaybackTracker) beginIdleStop(channel string, now time.Time) bool {
+	p.playMu.Lock()
+	defer p.playMu.Unlock()
+	p.idleMu.Lock()
+	defer p.idleMu.Unlock()
+	if _, ok := p.stopping[channel]; ok {
+		return false
+	}
 	p.pruneExpiredLocked(now)
 	if len(p.playSessions[channel]) > 0 {
 		delete(p.idleTimers, channel)
-		return nil
+		return false
 	}
 	startedAt, ok := p.idleTimers[channel]
 	if !ok || now.Sub(startedAt) < idleStopTTL {
-		return nil
+		return false
 	}
 	delete(p.idleTimers, channel)
-	return stop(channel)
+	if p.stopping == nil {
+		p.stopping = make(map[string]chan struct{})
+	}
+	p.stopping[channel] = make(chan struct{})
+	return true
 }

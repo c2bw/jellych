@@ -10,6 +10,16 @@ import (
 	"time"
 )
 
+// TokenStatusError reports an unsuccessful response from the token endpoint.
+type TokenStatusError struct {
+	StatusCode int
+	Body       string
+}
+
+func (e *TokenStatusError) Error() string {
+	return fmt.Sprintf("token request failed: status=%d body=%s", e.StatusCode, e.Body)
+}
+
 // TokenResponse represents a Twitch OAuth token response.
 type TokenResponse struct {
 	AccessToken  string   `json:"access_token"`
@@ -50,7 +60,7 @@ func GetAccessTokenContext(ctx context.Context, clientID, clientSecret, redirect
 		return nil, fmt.Errorf("failed to read token response: %w", err)
 	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("token request failed: status=%d body=%s", resp.StatusCode, string(body))
+		return nil, &TokenStatusError{StatusCode: resp.StatusCode, Body: string(body)}
 	}
 
 	var tr TokenResponse
