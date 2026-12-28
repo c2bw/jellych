@@ -13,15 +13,15 @@ import (
 // Callers must either leave the value empty or supply every operation so one
 // API instance cannot accidentally span multiple stream backends.
 type StreamOperations struct {
-	Start                  func(string) error
-	StopChannel            func(string) error
-	ActiveChannels         func() []string
-	PlaylistSegmentCount   func(string) (int, error)
-	VODDownloadStatus      func(string) (bool, time.Time, error)
-	GetVODDownloadProgress func(string) (stream.VODDownloadProgress, error)
-	StartVODDownload       func(context.Context, string, string, string, string, stream.VODDownloadPreset, time.Duration) error
-	ConvertVODDownload     func(context.Context, string, stream.VODDownloadPreset) error
-	DeleteVODDownload      func(string) error
+	Start                    func(string) error
+	StopChannel              func(string) error
+	ActiveChannels           func() []string
+	PlaylistSegmentCount     func(string) (int, error)
+	VODDownloadStatus        func(string) (bool, time.Time, error)
+	GetVODDownloadProgress   func(string) (stream.VODDownloadProgress, error)
+	StartVODDownload         func(context.Context, string, string, string, string, stream.VODDownloadPreset, time.Duration) error
+	ConvertVODDownload       func(context.Context, string, stream.VODDownloadPreset) error
+	DeleteVODDownload        func(string) error
 	OpenVODDownload          func(string) (*os.File, error)
 	RemoveVODWithArtifacts   func(string, func() error) error
 	ResolveVODPlaylist       func(context.Context, string) ([]byte, error)
@@ -46,15 +46,15 @@ func defaultStreamOperations() StreamOperations {
 // NewStreamOperations adapts explicitly owned stream services for an API.
 func NewStreamOperations(registry *stream.StreamRegistry, downloads *stream.VODDownloader) StreamOperations {
 	return StreamOperations{
-		Start:                  registry.Start,
-		StopChannel:            registry.StopChannel,
-		ActiveChannels:         registry.ActiveChannels,
-		PlaylistSegmentCount:   registry.PlaylistSegmentCount,
-		VODDownloadStatus:      downloads.Status,
-		GetVODDownloadProgress: downloads.Progress,
-		StartVODDownload:       downloads.StartWithPresetAndDuration,
-		ConvertVODDownload:     downloads.Convert,
-		DeleteVODDownload:      downloads.Delete,
+		Start:                    registry.Start,
+		StopChannel:              registry.StopChannel,
+		ActiveChannels:           registry.ActiveChannels,
+		PlaylistSegmentCount:     registry.PlaylistSegmentCount,
+		VODDownloadStatus:        downloads.Status,
+		GetVODDownloadProgress:   downloads.Progress,
+		StartVODDownload:         downloads.StartWithPresetAndDuration,
+		ConvertVODDownload:       downloads.Convert,
+		DeleteVODDownload:        downloads.Delete,
 		OpenVODDownload:          downloads.Open,
 		RemoveVODWithArtifacts:   downloads.RemoveWithArtifacts,
 		ResolveVODPlaylist:       stream.ResolveVODPlaylist,

@@ -37,10 +37,16 @@ func StartContext(parent context.Context, c *client.TwitchClient, configPath str
 	wg.Add(2)
 	go func() {
 		defer wg.Done()
+		if !c.WaitReady(ctx) {
+			return
+		}
 		m.UpdateStatus(ctx, c)
 	}()
 	go func() {
 		defer wg.Done()
+		if !c.WaitReady(ctx) {
+			return
+		}
 		m.SyncVODs(ctx, c, func(id string, removeMetadata func() error) (bool, error) {
 			return pruneVODIfNoDownload(downloads, id, removeMetadata)
 		})

@@ -22,6 +22,15 @@ async function loadVODPage(t, respond){
       set innerHTML(value){ this.textContent = value; this.children = []; },
       classList: {add(){}, remove(){}, toggle(){}},
       appendChild(child){ this.children.push(child); },
+      insertBefore(child, before){
+        if(this.children.includes(child)) this.removeChild(child);
+        this.children.splice(before ? this.children.indexOf(before) : this.children.length, 0, child);
+      },
+      removeChild(child){
+        const index = this.children.indexOf(child);
+        assert.notEqual(index, -1, 'removed node must be a child');
+        this.children.splice(index, 1);
+      },
       replaceChildren(...children){ this.children = children; },
       get options(){ return this.children; },
       add(child){ this.children.push(child); },
@@ -105,6 +114,71 @@ test('VOD progress polling recovers from an outage and stops when downloads fini
   await poll();
   assert.equal(polls, 3);
   assert.equal(page.timers.size, 0, 'completed downloads should stop polling');
+});
+
+function findButton(node, label){
+  if(node.textContent === label && node.listeners.click) return node;
+  for(const child of node.children){
+    const found = findButton(child, label);
+    if(found) return found;
+  }
+  return null;
+}
+
+test('progress polling keeps unchanged rows in place', async (t)=>{
+  let polls = 0;
+  const page = await loadVODPage(t, (url)=>{
+    if(url !== '/api/vods') return Response.json({});
+    polls++;
+    const vods = [
+      {id: '3', date: '2026-01-03T00:00:00Z', downloadActive: true, downloadSize: polls * 1000},
+      {id: '2', date: '2026-01-02T00:00:00Z', downloaded: true, downloadPreset: 'original'},
+      {id: '1', date: '2026-01-01T00:00:00Z'},
+    ];
+    if(polls === 3) vods.splice(2, 1, {id: '4', date: '2026-01-04T00:00:00Z'});
+    return Response.json(vods);
+  });
+  const list = page.elements.get('vodList');
+  async function poll(){
+    const [id, callback] = page.timers.entries().next().value;
+    page.timers.delete(id);
+    await callback();
+  }
+  const first = [...list.children];
+  assert.equal(first.length, 3);
+  await poll();
+  assert.equal(list.children.length, 3);
+  assert.notEqual(list.children[0], first[0], 'the active download must show new progress');
+  assert.equal(list.children[1], first[1]);
+  assert.equal(list.children[2], first[2]);
+  await poll();
+  assert.equal(list.children.length, 3);
+  assert.equal(list.children[2], first[1], 'rows must follow additions and removals');
+  assert.ok(!list.children.includes(first[2]));
+});
+
+test('destructive VOD actions require confirmation', async (t)=>{
+  const page = await loadVODPage(t, (url)=>Response.json(
+    url === '/api/vods' ? [{id: '1', title: 'Finale', downloaded: true}] : {},
+  ));
+  let answer = false;
+  const questions = [];
+  window.confirm = (question)=>{ questions.push(question); return answer; };
+  const deletions = ()=>page.requests.filter(({options})=>options && options.method === 'DELETE').map(({url})=>url);
+  const click = async (label)=>{
+    const button = findButton(page.elements.get('vodList'), label);
+    await button.listeners.click();
+    await new Promise(resolve=>setImmediate(resolve));
+  };
+  await click('Remove');
+  await click('Delete File');
+  assert.deepEqual(deletions(), []);
+  assert.match(questions[0], /Finale.*downloaded file will be deleted/);
+  assert.match(questions[1], /Finale/);
+  answer = true;
+  await click('Delete File');
+  await click('Remove');
+  assert.deepEqual(deletions(), ['/api/vods/1/download', '/api/vods/1']);
 });
 
 test('VOD form submits numeric IDs of different lengths and rejects invalid IDs', async (t)=>{

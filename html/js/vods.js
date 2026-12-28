@@ -168,8 +168,38 @@ function sortVODsByDate(vods){
   return [...vods].sort((a, b)=>vodTime(b) - vodTime(a));
 }
 
-function renderEmpty(message){
+// Rows currently in the list by VOD ID, with the data they were built from.
+let renderedRows = new Map();
+
+function clearVODList(){
   listEl.innerHTML = '';
+  renderedRows = new Map();
+}
+
+// Progress polling renders every two seconds. Leave the rows of unchanged VODs
+// in place so an open menu, a selected conversion preset or focus is kept.
+function updateVODRows(vods){
+  if(renderedRows.size === 0) clearVODList();
+  const nextRows = new Map();
+  for(const vod of vods){
+    const id = vodID(vod);
+    const signature = JSON.stringify(vod);
+    const previous = renderedRows.get(id);
+    nextRows.set(id, previous && previous.signature === signature ? previous : {signature, row: renderVOD(vod)});
+  }
+  for(const [id, {row}] of renderedRows){
+    if(!nextRows.has(id) || nextRows.get(id).row !== row) listEl.removeChild(row);
+  }
+  let index = 0;
+  for(const {row} of nextRows.values()){
+    if(listEl.children[index] !== row) listEl.insertBefore(row, listEl.children[index] || null);
+    index += 1;
+  }
+  renderedRows = nextRows;
+}
+
+function renderEmpty(message){
+  clearVODList();
   const empty = document.createElement('div');
   empty.className = 'empty-state';
   empty.textContent = message;
@@ -203,7 +233,7 @@ function renderVOD(vod){
   }else if(vodDownloaded(vod)){
     downloadAction.textContent = 'Delete File';
     downloadAction.className = 'button button-danger';
-    downloadAction.addEventListener('click', ()=>deleteDownloadedVOD(id, downloadAction));
+    downloadAction.addEventListener('click', ()=>deleteDownloadedVOD(id, titleText, downloadAction));
   }else{
     downloadAction.textContent = 'Download';
     downloadAction.className = 'button';
@@ -214,7 +244,7 @@ function renderVOD(vod){
   remove.type = 'button';
   remove.textContent = 'Remove';
   remove.className = 'button button-danger';
-  remove.addEventListener('click', ()=>removeVOD(id, remove));
+  remove.addEventListener('click', ()=>removeVOD(id, titleText, vodDownloaded(vod) || vodDownloadActive(vod), remove));
 
   actions.appendChild(playlist);
   actions.appendChild(downloadAction);
@@ -355,7 +385,6 @@ function renderPagination(totalItems, totalPages){
 }
 
 function renderVODs(vods){
-  listEl.innerHTML = '';
   if(!Array.isArray(vods) || vods.length === 0){
     const onlyDownloaded = filterEl && filterEl.value === 'downloaded';
     const channelSelected = channelFilterEl && channelFilterEl.value !== 'all';
@@ -367,9 +396,7 @@ function renderVODs(vods){
   const totalPages = Math.ceil(sorted.length / vodsPerPage);
   currentPage = Math.min(Math.max(currentPage, 1), totalPages);
   const pageStart = (currentPage - 1) * vodsPerPage;
-  const frag = document.createDocumentFragment();
-  sorted.slice(pageStart, pageStart + vodsPerPage).forEach((vod)=>frag.appendChild(renderVOD(vod)));
-  listEl.appendChild(frag);
+  updateVODRows(sorted.slice(pageStart, pageStart + vodsPerPage));
   renderPagination(sorted.length, totalPages);
 }
 
@@ -401,6 +428,7 @@ async function loadVODs(){
     vodLoadFailed = false;
   }catch(err){
     vodLoadFailed = true;
+    clearVODList();
     listEl.textContent = 'Could not load VODs: ' + err.message;
   }finally{
     scheduleProgressPolling();
@@ -445,8 +473,10 @@ async function addVOD(event){
   }
 }
 
-async function removeVOD(id, button){
+async function removeVOD(id, title, hasFile, button){
   if(!id) return;
+  const consequence = hasFile ? ' Its downloaded file will be deleted too.' : '';
+  if(!window.confirm('Remove "' + title + '" from the library?' + consequence)) return;
   button.disabled = true;
   setMessage('Removing VOD...', false);
   try{
@@ -520,8 +550,9 @@ async function convertVOD(id, preset, button, select){
   }
 }
 
-async function deleteDownloadedVOD(id, button){
+async function deleteDownloadedVOD(id, title, button){
   if(!id) return;
+  if(!window.confirm('Delete the downloaded file for "' + title + '"?')) return;
   button.disabled = true;
   setMessage('Deleting downloaded VOD file...', false);
   try{

@@ -505,11 +505,13 @@ func TestCleanupExpiredVODDownloads(t *testing.T) {
 	downloader.SetRetention(30 * 24 * time.Hour)
 
 	now := time.Date(2026, time.June, 14, 12, 0, 0, 0, time.UTC)
-	writeVODDownloadTestFile(t, dir, "expired.mkv", now.Add(-31*24*time.Hour))
-	writeVODDownloadTestFile(t, dir, "recent.mkv", now.Add(-29*24*time.Hour))
+	writeVODDownloadTestFile(t, dir, "1001.mkv", now.Add(-31*24*time.Hour))
+	writeVODDownloadTestFile(t, dir, "1002.mkv", now.Add(-29*24*time.Hour))
 	writeVODDownloadTestFile(t, dir, "unrelated.txt", now.Add(-60*24*time.Hour))
 	writeVODDownloadTestFile(t, dir, "invalid name.mkv", now.Add(-60*24*time.Hour))
-	if err := os.Mkdir(filepath.Join(dir, "directory.mkv"), 0755); err != nil {
+	// Files a user placed in the same folder must never be cleaned up.
+	writeVODDownloadTestFile(t, dir, "My-Holiday_Movie.mkv", now.Add(-60*24*time.Hour))
+	if err := os.Mkdir(filepath.Join(dir, "1003.mkv"), 0755); err != nil {
 		t.Fatalf("failed to create test directory: %v", err)
 	}
 
@@ -520,8 +522,8 @@ func TestCleanupExpiredVODDownloads(t *testing.T) {
 	if deleted != 1 {
 		t.Fatalf("expected one expired download to be deleted, got %d", deleted)
 	}
-	assertVODDownloadTestFileExists(t, filepath.Join(dir, "expired.mkv"), false)
-	for _, name := range []string{"recent.mkv", "unrelated.txt", "invalid name.mkv", "directory.mkv"} {
+	assertVODDownloadTestFileExists(t, filepath.Join(dir, "1001.mkv"), false)
+	for _, name := range []string{"1002.mkv", "unrelated.txt", "invalid name.mkv", "My-Holiday_Movie.mkv", "1003.mkv"} {
 		assertVODDownloadTestFileExists(t, filepath.Join(dir, name), true)
 	}
 }
@@ -533,9 +535,9 @@ func TestCleanupExpiredVODDownloadsSkipsActiveDownload(t *testing.T) {
 	downloader.SetRetention(24 * time.Hour)
 
 	now := time.Date(2026, time.June, 14, 12, 0, 0, 0, time.UTC)
-	writeVODDownloadTestFile(t, dir, "active.mkv", now.Add(-48*time.Hour))
+	writeVODDownloadTestFile(t, dir, "1004.mkv", now.Add(-48*time.Hour))
 	download := &vodDownload{}
-	downloader.active = map[string]*vodDownload{"active": download}
+	downloader.active = map[string]*vodDownload{"1004": download}
 
 	deleted, err := downloader.cleanupExpired(now)
 	if err != nil {
@@ -544,7 +546,7 @@ func TestCleanupExpiredVODDownloadsSkipsActiveDownload(t *testing.T) {
 	if deleted != 0 {
 		t.Fatalf("expected active download to be preserved, deleted %d files", deleted)
 	}
-	assertVODDownloadTestFileExists(t, filepath.Join(dir, "active.mkv"), true)
+	assertVODDownloadTestFileExists(t, filepath.Join(dir, "1004.mkv"), true)
 }
 
 func TestRemoveExpiredVODDownloadRechecksActiveState(t *testing.T) {
@@ -552,13 +554,13 @@ func TestRemoveExpiredVODDownloadRechecksActiveState(t *testing.T) {
 	downloader := NewVODDownloader()
 	downloader.SetDir(dir)
 
-	path := filepath.Join(dir, "active.mkv")
-	writeVODDownloadTestFile(t, dir, "active.mkv", time.Now().Add(-48*time.Hour))
+	path := filepath.Join(dir, "1004.mkv")
+	writeVODDownloadTestFile(t, dir, "1004.mkv", time.Now().Add(-48*time.Hour))
 
 	download := &vodDownload{}
-	downloader.active = map[string]*vodDownload{"active": download}
+	downloader.active = map[string]*vodDownload{"1004": download}
 
-	removed, err := downloader.removeExpired(dir, "active", path, time.Now().Add(-24*time.Hour))
+	removed, err := downloader.removeExpired(dir, "1004", path, time.Now().Add(-24*time.Hour))
 	if err != nil {
 		t.Fatalf("expected active download recheck to succeed, got %v", err)
 	}

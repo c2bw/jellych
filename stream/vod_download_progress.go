@@ -152,6 +152,8 @@ func (d *VODDownloader) readProgress(id string, download *vodDownload, r io.Read
 	}
 	if err := scanner.Err(); err != nil {
 		slog.Debug("ffmpeg-vod progress stream ended with error", "id", id, "error", err)
+		// Keep reading so ffmpeg cannot block on a full pipe.
+		_, _ = io.Copy(io.Discard, r)
 	}
 }
 
