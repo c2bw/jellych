@@ -17,6 +17,7 @@ func TestStreamingResponsesOutlastWriteTimeout(t *testing.T) {
 		"/vod/test/index.m3u8",
 		"/live/test/index.m3u8",
 		"/api/live-proxy/test/media/token",
+		"/api/live-proxy/test/stream.mpegts",
 		"/api/status",
 	} {
 		t.Run(path, func(t *testing.T) {

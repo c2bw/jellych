@@ -112,3 +112,12 @@ plugin, then change the M3U tuner URL to:
 ```text
 http://your-jellych-server:8080/api/twitch.m3u?playback=proxy
 ```
+
+For the fastest start, use `?playback=ts` instead. Jellych then sends each
+channel as one continuous MPEG-TS stream that begins with about 14 seconds of
+recent video, so Jellyfin does not have to wait for its buffer to fill in real
+time. It needs no FFmpeg process and writes nothing to disk in Jellych. Each
+viewer uses a separate Twitch download, and playback runs a few seconds further
+behind live. No plugin update is needed for this mode.
+
+After changing the tuner URL, run **Refresh Guide** in Jellyfin.
