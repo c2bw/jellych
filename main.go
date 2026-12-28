@@ -123,6 +123,7 @@ func main() {
 		os.Exit(1)
 	}
 
+	srv.RegisterOnShutdown(appAPI.CloseLiveStreams)
 	appAPI.StartIdleMonitor(ctx)
 	streamServices.Downloads.StartCleanup(ctx)
 	<-ctx.Done()
