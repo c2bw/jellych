@@ -12,6 +12,7 @@ type API struct {
 	playback           *PlaybackTracker
 	vodMediaRegistry   *vodMediaRegistry
 	liveMediaRegistry  *vodMediaRegistry
+	liveTS             *liveTSTracker
 	vodMediaHTTPClient *http.Client
 	chatOAuth          *chatOAuthService
 	now                func() time.Time
@@ -51,6 +52,7 @@ func newAPI(state *APIState, dependencies Dependencies) *API {
 		playback:           newPlaybackTracker(now),
 		vodMediaRegistry:   &vodMediaRegistry{keepVODAlive: true},
 		liveMediaRegistry:  &vodMediaRegistry{tokenTTL: liveMediaTokenTTL},
+		liveTS:             newLiveTSTracker(),
 		vodMediaHTTPClient: mediaClient,
 		chatOAuth:          newChatOAuthService(dependencies.ChatOAuth),
 		now:                now,
@@ -102,6 +104,9 @@ func (a *API) Handler() http.Handler {
 	mux.HandleFunc("HEAD /api/live-proxy/{channel}/index.m3u8", a.handleGetLiveProxyPlaylist)
 	mux.HandleFunc("GET /api/live-proxy/{channel}/media/{token}", a.handleGetLiveProxyMedia)
 	mux.HandleFunc("HEAD /api/live-proxy/{channel}/media/{token}", a.handleGetLiveProxyMedia)
+	// The extension is deliberately not .ts: Jellyfin would copy such a stream
+	// into a growing temporary file when tuner stream sharing is enabled.
+	mux.HandleFunc("GET /api/live-proxy/{channel}/stream.mpegts", a.handleGetLiveTS)
 	mux.HandleFunc("GET /api/live-url/{channel}", a.handleGetLiveStreamURL)
 
 	return mux

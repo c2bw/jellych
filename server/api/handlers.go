@@ -619,7 +619,8 @@ func (a *API) handleJellyfinWebhook(w http.ResponseWriter, r *http.Request) {
 	case "start", "started", "play", "playing":
 		slog.Info("jellyfin webhook: playback started", "channel", channel, "sessionId", payload.SessionID)
 		// Proxy playback reads Twitch directly and does not need a local remux.
-		if payload.PlaybackMode != "proxy" {
+		// The plugin reports continuous streams as remux, so check for those too.
+		if payload.PlaybackMode != "proxy" && !a.liveTS.isActive(channel) {
 			if err := a.streams.Start(channel); err != nil && !errors.Is(err, stream.ErrAlreadyStarted) {
 				slog.Error("jellyfin webhook: failed to start stream", "channel", channel, "error", err)
 				writeErrorf(w, http.StatusInternalServerError, "failed to start stream: %v", err)
@@ -694,14 +695,26 @@ func (a *API) handleStreamReady(w http.ResponseWriter, r *http.Request) {
 
 // handleGetM3U returns a generated M3U playlist containing configured channels
 // that are currently online. Local remux playback is the default;
-// playback=proxy selects the upstream HLS proxy for Jellyfin trials.
+// playback=proxy selects the upstream HLS proxy and playback=ts a continuous
+// MPEG-TS stream.
 func (a *API) handleGetM3U(w http.ResponseWriter, r *http.Request) {
 	mode := r.URL.Query().Get("playback")
-	if mode != "" && mode != "remux" && mode != "proxy" {
-		http.Error(w, "playback must be remux or proxy", http.StatusBadRequest)
+	if mode != "" && mode != "remux" && mode != "proxy" && mode != "ts" {
+		http.Error(w, "playback must be remux, proxy, or ts", http.StatusBadRequest)
 		return
 	}
-	playlist := a.state.buildM3U(a.state.GetChannels(), a.state.GetChannelStatus(), a.state.GetChannelLogos(), mode == "proxy")
+	backlog := r.URL.Query().Get("backlog")
+	if backlog != "" {
+		if mode != "ts" {
+			http.Error(w, "backlog requires playback=ts", http.StatusBadRequest)
+			return
+		}
+		if _, err := parseLiveTSBacklog(backlog); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+	}
+	playlist := a.state.buildM3U(a.state.GetChannels(), a.state.GetChannelStatus(), a.state.GetChannelLogos(), mode, backlog)
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	_, _ = w.Write([]byte(playlist))
