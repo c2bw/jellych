@@ -27,7 +27,8 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
-          go-version-file: go.mod
+          # Keep in step with the builder image in Dockerfile.
+          go-version: "1.27"
           cache: true
 
       - name: Run Go tests
@@ -37,7 +38,7 @@ jobs:
         run: go vet ./...
 
       - name: Run Staticcheck
-        run: go run honnef.co/go/tools/cmd/staticcheck@2025.1.1 -- ./...
+        run: go run honnef.co/go/tools/cmd/staticcheck@2026.2.2 -- ./...
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
