@@ -120,4 +120,8 @@ time. It needs no FFmpeg process and writes nothing to disk in Jellych. Each
 viewer uses a separate Twitch download, and playback runs a few seconds further
 behind live. No plugin update is needed for this mode.
 
+To play closer to live, add a smaller backlog in seconds, from 2 to 30, such as
+`?playback=ts&backlog=10`. Lower values leave less buffer for network hiccups, and
+clients that wait for several segments may start more slowly.
+
 After changing the tuner URL, run **Refresh Guide** in Jellyfin.

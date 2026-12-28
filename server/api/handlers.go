@@ -703,7 +703,18 @@ func (a *API) handleGetM3U(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "playback must be remux, proxy, or ts", http.StatusBadRequest)
 		return
 	}
-	playlist := a.state.buildM3U(a.state.GetChannels(), a.state.GetChannelStatus(), a.state.GetChannelLogos(), mode)
+	backlog := r.URL.Query().Get("backlog")
+	if backlog != "" {
+		if mode != "ts" {
+			http.Error(w, "backlog requires playback=ts", http.StatusBadRequest)
+			return
+		}
+		if _, err := parseLiveTSBacklog(backlog); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+	}
+	playlist := a.state.buildM3U(a.state.GetChannels(), a.state.GetChannelStatus(), a.state.GetChannelLogos(), mode, backlog)
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	_, _ = w.Write([]byte(playlist))

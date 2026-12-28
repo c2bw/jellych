@@ -72,10 +72,10 @@ func newLiveTSFixture(t *testing.T, resolve func(f *liveTSFixture, call int) ([]
 	return f
 }
 
-func (f *liveTSFixture) get(t *testing.T) (*http.Response, string) {
+func (f *liveTSFixture) get(t *testing.T, query ...string) (*http.Response, string) {
 	t.Helper()
 	client := &http.Client{Timeout: 5 * time.Second}
-	resp, err := client.Get(f.server.URL + "/api/live-proxy/alpha/stream.mpegts")
+	resp, err := client.Get(f.server.URL + "/api/live-proxy/alpha/stream.mpegts" + strings.Join(query, ""))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -116,6 +116,27 @@ func TestLiveTSSendsBacklogThenNewSegmentsOnce(t *testing.T) {
 	}
 	if want := wantSegments(108, 117); body != want {
 		t.Fatalf("body = %s; want %s", body, want)
+	}
+}
+
+func TestLiveTSBacklogSetting(t *testing.T) {
+	for query, want := range map[string]string{
+		"":            wantSegments(9, 15),
+		"?backlog=8":  wantSegments(12, 15),
+		"?backlog=9":  wantSegments(11, 15),
+		"?backlog=30": wantSegments(1, 15),
+	} {
+		t.Run(query, func(t *testing.T) {
+			f := newLiveTSFixture(t, func(f *liveTSFixture, _ int) ([]byte, error) {
+				return f.playlist("one", 1, 15, "#EXT-X-ENDLIST\n"), nil
+			})
+			if _, body := f.get(t, query); body != want {
+				t.Fatalf("body = %s; want %s", body, want)
+			}
+			if resp, _ := f.get(t, "?backlog=-1"); resp.StatusCode != http.StatusBadRequest {
+				t.Fatalf("invalid backlog status = %d", resp.StatusCode)
+			}
+		})
 	}
 }
 

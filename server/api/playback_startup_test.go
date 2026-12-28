@@ -21,6 +21,11 @@ func TestJellyfinPlaylistPlaybackModes(t *testing.T) {
 		{"?playback=remux", "/live/alpha/index.m3u8", 200},
 		{"?playback=proxy", "/api/live-proxy/alpha/index.m3u8", 200},
 		{"?playback=ts", "/api/live-proxy/alpha/stream.mpegts", 200},
+		{"?playback=ts&backlog=8", "/api/live-proxy/alpha/stream.mpegts?backlog=8", 200},
+		{"?playback=ts&backlog=0", "", 400},
+		{"?playback=ts&backlog=31", "", 400},
+		{"?playback=ts&backlog=fast", "", 400},
+		{"?playback=proxy&backlog=8", "", 400},
 		{"?playback=unknown", "", 400},
 	} {
 		t.Run(tc.query, func(t *testing.T) {

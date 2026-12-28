@@ -24,10 +24,10 @@ func (s *APIState) playlistBaseURL() string {
 // BuildM3U builds a live-channel M3U playlist containing configured channels
 // that are currently online.
 func (s *APIState) BuildM3U(channels []string, statuses []Status, logos map[string]string) string {
-	return s.buildM3U(channels, statuses, logos, "")
+	return s.buildM3U(channels, statuses, logos, "", "")
 }
 
-func (s *APIState) buildM3U(channels []string, statuses []Status, logos map[string]string, mode string) string {
+func (s *APIState) buildM3U(channels []string, statuses []Status, logos map[string]string, mode, backlog string) string {
 	statusByName := make(map[string]Status, len(statuses))
 	for _, s := range statuses {
 		statusByName[strings.ToLower(s.Name)] = s
@@ -56,6 +56,9 @@ func (s *APIState) buildM3U(channels []string, statuses []Status, logos map[stri
 			playbackURL = s.playlistBaseURL() + "/api/live-proxy/" + url.PathEscape(ch) + "/index.m3u8"
 		case "ts":
 			playbackURL = s.playlistBaseURL() + "/api/live-proxy/" + url.PathEscape(ch) + "/stream.mpegts"
+			if backlog != "" {
+				playbackURL += "?backlog=" + url.QueryEscape(backlog)
+			}
 		}
 		b.WriteString(playbackURL + "\n")
 	}

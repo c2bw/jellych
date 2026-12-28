@@ -19,7 +19,10 @@ import (
 const (
 	// Jellyfin waits for up to three HLS segments of its own before starting.
 	// Those hold about twelve seconds of Twitch video, so send slightly more.
-	liveTSBacklogSeconds = 14.0
+	liveTSBacklogSeconds = 14
+	// Twitch playlists hold about thirty seconds, so more has no effect.
+	liveTSMinBacklogSeconds = 2
+	liveTSMaxBacklogSeconds = 30
 	// Segments fetched ahead of the writer. This also bounds memory per viewer.
 	liveTSPrefetch        = 3
 	liveTSFetchAttempts   = 2
@@ -111,8 +114,21 @@ func parseLiveTSPlaylist(playlist []byte) (segments []liveTSSegment, ended bool,
 	return segments, ended, nil
 }
 
+// parseLiveTSBacklog reads an optional backlog length in whole seconds.
+func parseLiveTSBacklog(raw string) (int, error) {
+	if raw == "" {
+		return liveTSBacklogSeconds, nil
+	}
+	seconds, err := strconv.Atoi(raw)
+	if err != nil || seconds < liveTSMinBacklogSeconds || seconds > liveTSMaxBacklogSeconds {
+		return 0, fmt.Errorf("backlog must be a whole number of seconds from %d to %d", liveTSMinBacklogSeconds, liveTSMaxBacklogSeconds)
+	}
+	return seconds, nil
+}
+
 // liveTSBacklog returns the shortest tail holding at least seconds of media.
-func liveTSBacklog(segments []liveTSSegment, seconds float64) []liveTSSegment {
+func liveTSBacklog(segments []liveTSSegment, backlog int) []liveTSSegment {
+	seconds := float64(backlog)
 	for i := len(segments) - 1; i >= 0; i-- {
 		if seconds -= segments[i].duration; seconds <= 0 {
 			return segments[i:]
@@ -123,12 +139,12 @@ func liveTSBacklog(segments []liveTSSegment, seconds float64) []liveTSSegment {
 
 // nextLiveTSSegments returns the segments following last. Sequence numbers,
 // unlike URLs, stay the same when a new upstream session is resolved.
-func nextLiveTSSegments(segments []liveTSSegment, last int64) []liveTSSegment {
+func nextLiveTSSegments(segments []liveTSSegment, last int64, backlog int) []liveTSSegment {
 	if len(segments) == 0 {
 		return nil
 	}
 	if last-segments[len(segments)-1].sequence > liveTSSequenceReset {
-		return liveTSBacklog(segments, liveTSBacklogSeconds)
+		return liveTSBacklog(segments, backlog)
 	}
 	for i, segment := range segments {
 		if segment.sequence > last {
@@ -143,6 +159,11 @@ func nextLiveTSSegments(segments []liveTSSegment, last int64) []liveTSSegment {
 func (a *API) handleGetLiveTS(w http.ResponseWriter, r *http.Request) {
 	channel, ok := requireValidChannelName(w, r.PathValue("channel"))
 	if !ok {
+		return
+	}
+	backlog, err := parseLiveTSBacklog(r.URL.Query().Get("backlog"))
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
 	setHeaders := func() {
@@ -195,9 +216,9 @@ func (a *API) handleGetLiveTS(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if err == nil {
-			pending := nextLiveTSSegments(segments, last)
+			pending := nextLiveTSSegments(segments, last, backlog)
 			if !sending {
-				pending = liveTSBacklog(segments, liveTSBacklogSeconds)
+				pending = liveTSBacklog(segments, backlog)
 			}
 			if len(pending) > 0 {
 				if err := a.sendLiveTSSegments(ctx, channel, pending, write); err != nil {
