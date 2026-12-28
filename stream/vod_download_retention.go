@@ -7,9 +7,14 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 )
+
+// Twitch VOD IDs are numeric. Cleanup is limited to them so other recordings a
+// user keeps in the same folder are never treated as expired downloads.
+var twitchVODIDRE = regexp.MustCompile(`^[0-9]{1,64}$`)
 
 // RecoverInterruptedDownloads restores conversion backups and removes abandoned
 // partials before metadata synchronization can prune recordings.
@@ -94,7 +99,7 @@ func (d *VODDownloader) cleanupExpired(now time.Time) (int, error) {
 			continue
 		}
 		id := strings.TrimSuffix(name, ".mkv")
-		if !vodDownloadIDRE.MatchString(id) {
+		if !twitchVODIDRE.MatchString(id) {
 			continue
 		}
 
